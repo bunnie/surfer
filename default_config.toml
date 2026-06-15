@@ -101,7 +101,7 @@ arrow_key_bindings = "Edge"
 primary_button_drag_behavior= "Cursor"
 
 [wcp]
-autostart = false
+autostart = true
 address = "127.0.0.1:54321"
 
 [server]

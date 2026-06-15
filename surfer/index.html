@@ -24,6 +24,45 @@
         window.on_surfer_error = on_surfer_error;
     </script>
 
+    <script>
+    (async function surferWcpBridge() {
+    // A wasm-bindgen export can appear on `window` before init() has finished.
+    // So don't just check that start_wcp exists — call it and retry until it
+    // stops throwing "wasm is undefined". On success it has run exactly once.
+    for (;;) {
+        try {
+        if (window.start_wcp) { await window.start_wcp(); break; }
+        } catch (_) { /* wasm not initialized yet */ }
+        await new Promise(r => setTimeout(r, 50));
+    }
+    await window.handle_wcp_cs_message(JSON.stringify({
+        type: "greeting", version: "0", commands: ["cursor_set", "waveforms_loaded"]
+    }));
+    window.parent.postMessage({ type: "surfer-bridge", kind: "ready" }, "*");
+    for (;;) {
+        let raw;
+        try { raw = await window.next_wcp_sc_message(); }
+        catch (e) { console.error("wcp drain", e); await new Promise(r => setTimeout(r, 200)); continue; }
+        if (!raw) continue;
+        let msg; try { msg = JSON.parse(raw); } catch { continue; }
+        window.parent.postMessage({ type: "surfer-bridge", kind: "wcp", msg }, "*");
+    }
+    })();
+    </script>
+
+    <script type="module">
+        import init from './surfer.js';
+        await init({module_or_path: './surfer_bg.wasm'});   // <-- THIS must be present and run
+        import {WebHandle, inject_message, id_of_name, draw_text_arrow,
+                start_wcp, handle_wcp_cs_message, next_wcp_sc_message} from './surfer.js';
+        window.inject_message = inject_message;
+        window.id_of_name = id_of_name;
+        window.draw_text_arrow = draw_text_arrow;
+        window.start_wcp = start_wcp;
+        window.handle_wcp_cs_message = handle_wcp_cs_message;
+        window.next_wcp_sc_message = next_wcp_sc_message;
+        /*SURFER_SETUP_HOOKS*/
+    </script>
 
     <link data-trunk rel="copy-file", href="assets/integration.js" />
     <link data-trunk rel="copy-file" href="assets/sw.js" />

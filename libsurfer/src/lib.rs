@@ -106,10 +106,10 @@ use ftr_parser::types::Transaction;
 use futures::executor::block_on;
 use itertools::Itertools;
 use message::MessageTarget;
-use num::BigInt;
+use num::{BigInt, BigUint};
 use serde::Deserialize;
-use surfer_translation_types::Translator;
-use surfer_wcp::{WcpCSMessage, WcpEvent, WcpSCMessage};
+use surfer_translation_types::{Translator, VariableValue};
+use surfer_wcp::{WcpCSMessage, WcpEvent, WcpSCMessage, CursorValue};
 pub use system_state::SystemState;
 #[cfg(target_arch = "wasm32")]
 use tokio_stream as _;
@@ -272,6 +272,7 @@ pub struct WcpClientCapabilities {
     pub goto_declaration: bool,
     pub add_drivers: bool,
     pub add_loads: bool,
+    pub cursor_set: bool,
 }
 impl WcpClientCapabilities {
     fn new() -> Self {
@@ -280,6 +281,7 @@ impl WcpClientCapabilities {
             goto_declaration: false,
             add_drivers: false,
             add_loads: false,
+            cursor_set: false,
         }
     }
 }
@@ -1146,8 +1148,48 @@ impl SystemState {
                 }
             }
             Message::CursorSet(time) => {
+                // collect values BEFORE moving `time` and before the send,
+                // so the `waves` borrow is dropped first
+                let emit = if self.wcp_greeted_signal.load(Ordering::Relaxed)
+                    && self.wcp_client_capabilities.cursor_set
+                {
+                    let waves = self.user.waves.as_ref()?;
+                    let t: BigUint = time.to_biguint().unwrap_or_default();
+                    let values = waves
+                        .displayed_items
+                        .values()
+                        .filter_map(|item| match item {
+                            DisplayedItem::Variable(r) => Some(&r.variable_ref),
+                            _ => None,
+                        })
+                        .filter_map(|vref| {
+                            let q = waves.inner.as_waves()?.query_variable(vref, &t).ok()??;
+                            let (_, val) = q.current?;
+                            Some(CursorValue {
+                                name: vref.full_path_string(),
+                                value: match val {
+                                    VariableValue::BigUint(v) => format!("{v:x}"),
+                                    VariableValue::String(s) => s,
+                                },
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    Some((time.to_string(), values))
+                } else {
+                    None
+                };
+
                 let waves = self.user.waves.as_mut()?;
                 waves.cursor = Some(time);
+
+                if let Some((time_str, values)) = emit {
+                    self.channels.wcp_s2c_sender.as_ref().map(|ch| {
+                        block_on(ch.send(WcpSCMessage::event(WcpEvent::cursor_set {
+                            time: time_str,
+                            values,
+                        })))
+                    });
+                }
             }
             Message::ExpandParameterSection => {
                 self.expand_parameter_section = true;

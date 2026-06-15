@@ -39,6 +39,12 @@ pub enum WcpResponse {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct CursorValue {
+    pub name: String,   // e.g. "TOP.dbg_pc"
+    pub value: String,  // raw value, formatted (see note below)
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "event")]
 #[allow(non_camel_case_types)]
 pub enum WcpEvent {
@@ -46,6 +52,10 @@ pub enum WcpEvent {
     goto_declaration { variable: String },
     add_drivers { variable: String },
     add_loads { variable: String },
+    cursor_set {
+        time: String,
+        values: Vec<CursorValue>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
